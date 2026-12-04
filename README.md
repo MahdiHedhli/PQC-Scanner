@@ -17,11 +17,19 @@ PQC Scanner checks your approved TLS and SSH services and looks for cryptography
 
 *The screenshot uses simulated data. Demo mode runs entirely offline.*
 
-For a quick external check, open [the GitHub Pages scanner](https://mahdihedhli.github.io/PQC-Scanner/). Publish the verification file shown on the page and run a check of one HTTPS hostname on port 443. Use the local workbench for internal services and broader inventory work.
+## Check a public HTTPS hostname
+
+**GitHub Pages** · [https://mahdihedhli.github.io/PQC-Scanner/](https://mahdihedhli.github.io/PQC-Scanner/)
+
+1. Enter one public hostname you control and select **Generate proof**. For a `username.github.io/repository/` site, enter `username.github.io` as the hostname and the repository name under **GitHub Pages project site**.
+2. Download and publish the proof file at the exact HTTPS URL shown on the page.
+3. Select **Run TLS check** in the same tab within 20 minutes. Remove the proof file when you’re done.
+
+The check reports the negotiated TLS version and key exchange, the leaf certificate’s public key, and the algorithm used to sign that certificate. It uses one verified connection on port 443. Another client, address, or CDN edge may negotiate differently. Use the local workbench for private endpoints, SSH, and application inventory.
 
 ## Try the demo
 
-Requires **Python 3.10 or later** on macOS or Linux. The demo uses the standard library and needs no dependencies or credentials.
+Requires **Python 3.10 or later** on macOS or Linux. The demo uses the standard library and runs offline.
 
 ```sh
 git clone https://github.com/MahdiHedhli/PQC-Scanner.git
@@ -29,7 +37,7 @@ cd PQC-Scanner
 python3 -m pqc_inventory.workbench --demo
 ```
 
-Open the URL printed in the terminal, usually [http://127.0.0.1:8765/](http://127.0.0.1:8765/). Select **Run simulated scan**, explore the evidence, or edit a task. Press **Ctrl+C** to close the demo.
+Open the loopback URL printed in the terminal, usually [http://127.0.0.1:8765/](http://127.0.0.1:8765/). Sign in as `operator` using the generated access key at the path printed in the terminal. Select **Run simulated scan**, explore the evidence, or edit a task. Press **Ctrl+C** to close the demo.
 
 ## Run a live scan
 
@@ -43,7 +51,7 @@ chmod 600 .local/scope.json
 ```
 
 1. Edit `.local/scope.json` to list hosts, ports, and applications you’re authorized to assess. Replace or remove the sample source path.
-2. Start the workbench with `python3 -m pqc_inventory.workbench`. Use `--source-base /path/to/approved/source` if your source roots are outside the scope file’s directory. Use `--openssl /path/to/openssl` to select an executable or `--ca-file /path/to/ca.pem` for a private CA bundle.
+2. Start the workbench with `python3 -m pqc_inventory.workbench`. Use `--source-base /path/to/approved/source` if your source roots are outside the scope file’s directory. Use `--openssl /path/to/openssl` to select an executable or `--ca-file /path/to/ca.pem` to supply a PEM trust bundle. Otherwise verification uses the trust store configured for the selected OpenSSL installation.
 3. Open the printed URL. Sign in as `operator` using the access key from the file printed in the terminal.
 4. Check **Scoped assets** under **Scan history**, then select **Run scoped scan**. Review findings under **Assets & evidence** and export CSV or JSON.
 

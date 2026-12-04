@@ -33,10 +33,11 @@ class WorkbenchTests(unittest.TestCase):
         self.server.shutdown()
         self.thread.join()
 
-    def request(self, method, path, payload=None, origin=None, host=None, use_token=True, authorization=None):
+    def request(self, method, path, payload=None, origin=None, host=None, use_token=True, use_key=True,
+                authorization=None):
         headers = {"Host": host or self.server.host_header}
-        if authorization:
-            headers["Authorization"] = authorization
+        if use_key:
+            headers["Authorization"] = authorization or "Basic " + self.app.authorization
         if method != "GET":
             headers["Origin"] = origin or f"http://{self.server.host_header}"
             if use_token:
@@ -62,11 +63,16 @@ class WorkbenchTests(unittest.TestCase):
 
     def test_live_inventory_requires_private_workbench_key(self):
         app = self.server.app = Workbench(self.root, self.root / "scope.json", "unused-openssl")
-        self.assertEqual(self.request("GET", "/api/state")[0], 401)
+        self.assertEqual(self.request("GET", "/api/state", use_key=False)[0], 401)
         path = f"/api/runs/{demo.INITIAL_SCAN}/inventory.json"
         self.assertEqual(self.request("GET", path, authorization="Basic invalid")[0], 401)
         self.assertEqual(self.request("GET", path, authorization="Basic " + app.authorization)[0], 200)
         self.assertEqual((self.root / "access-key").stat().st_mode & 0o777, 0o600)
+
+    def test_demo_requires_private_workbench_key(self):
+        self.assertEqual(self.request("GET", "/api/state", use_key=False)[0], 401)
+        self.assertEqual(self.request("POST", "/api/runs", use_key=False)[0], 401)
+        self.assertIsNone(self.app.active)
 
     def test_demo_cancels_without_starting_a_network_process(self):
         with patch("pqc_inventory.workbench.subprocess.Popen", side_effect=AssertionError):

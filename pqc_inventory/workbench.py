@@ -101,7 +101,7 @@ class Workbench:
         self.ca_file = ca_file
         self.lease_fd = lease_fd
         self.simulated = simulated
-        self.authorization = None if simulated else local_authorization(directory)
+        self.authorization = local_authorization(directory)
         self.token = secrets.token_urlsafe(32)
         self.guard = threading.Lock()
         self.active = None
@@ -353,11 +353,10 @@ class Handler(BaseHTTPRequestHandler):
             self.json(403, {"error": "Use the workbench's printed loopback URL."})
             return False
         expected = self.server.app.authorization
-        if expected:
-            scheme, _, credential = self.headers.get("Authorization", "").partition(" ")
-            if scheme.lower() != "basic" or not credential.isascii() or not secrets.compare_digest(credential, expected):
-                self.json(401, {"error": "Sign in as operator using the private workbench access key."})
-                return False
+        scheme, _, credential = self.headers.get("Authorization", "").partition(" ")
+        if scheme.lower() != "basic" or not credential.isascii() or not secrets.compare_digest(credential, expected):
+            self.json(401, {"error": "Sign in as operator using the private workbench access key."})
+            return False
         header = self.headers.get("X-Workbench-Token", "")
         if write and (
             self.headers.get("Origin") != "http://" + self.server.host_header
@@ -476,8 +475,7 @@ def main():
             except (OSError, ValueError) as error:
                 parser.error(f"Could not open the private workbench: {error}")
             print(f"Local http://{server.host_header}/", flush=True)
-            if not args.demo:
-                print(f"Sign in as operator. Read the access key from {directory / 'access-key'}", flush=True)
+            print(f"Sign in as operator. Read the access key from {directory / 'access-key'}", flush=True)
             def stop(*_):
                 raise KeyboardInterrupt
 
