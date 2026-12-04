@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "assets": [
+    {
+      "id": "demo-api",
+      "owner": "Application Platform",
+      "make": "Demo Vendor",
+      "model": "Sample API",
+      "patch_level": "1.0.0",
+      "profile": "enterprise",
+      "criticality": "high",
+      "exposure": "internal",
+      "data_lifetime": "long_lived",
+      "firmware_root": "not_applicable",
+      "dependency_reach": "limited",
+      "endpoints": [
+        {"host": "127.0.0.1", "port": 8443, "protocol": "https", "server_name": "localhost"}
+      ],
+      "source_roots": ["app.py"],
+      "evidence": [
+        {
+          "domain": "hardware_root_of_trust",
+          "state": "not_applicable",
+          "reference": "Demo app inventory record",
+          "notes": "The application has no hardware root of trust of its own."
+        },
+        {
+          "domain": "vendor_readiness",
+          "state": "vendor_reported",
+          "reference": "Demo vendor roadmap",
+          "notes": "Confirm the installed release and the exact features it supports."
+        }
+      ]
+    }
+  ]
+}
