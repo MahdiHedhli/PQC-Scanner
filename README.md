@@ -6,6 +6,7 @@ PQC Scanner checks your approved TLS and SSH services and looks for cryptography
 
 [![Try the demo](https://img.shields.io/badge/Try%20the-demo-426536?style=for-the-badge&labelColor=1b211c)](#try-the-demo)
 [![Run a live scan](https://img.shields.io/badge/Run%20a-live%20scan-426536?style=for-the-badge&labelColor=1b211c)](#run-a-live-scan)
+[![Check a public hostname](https://img.shields.io/badge/Check%20a-public%20hostname-426536?style=for-the-badge&labelColor=1b211c)](https://mahdihedhli.github.io/PQC-Scanner/)
 [![Scope reference](https://img.shields.io/badge/Read%20the-scope%20reference-303e34?style=for-the-badge&labelColor=1b211c)](docs/scanner.md)
 
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-426536?style=flat-square&labelColor=1b211c)](#try-the-demo)
@@ -15,6 +16,8 @@ PQC Scanner checks your approved TLS and SSH services and looks for cryptography
 ![DON'T PANIC // PQC Scanner showing a simulated scan, remediation queue, coverage gaps, and scan actions](docs/workbench-demo.png)
 
 *The screenshot uses simulated data. Demo mode runs entirely offline.*
+
+For a quick external check, open [the GitHub Pages scanner](https://mahdihedhli.github.io/PQC-Scanner/). Publish the verification file shown on the page and run a check of one HTTPS hostname on port 443. Use the local workbench for internal services and broader inventory work.
 
 ## Try the demo
 

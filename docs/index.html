@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Check post-quantum TLS key exchange for one public HTTPS hostname you control.">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src https://dont-panic-pqc-check.vercel.app; base-uri 'none'; form-action 'none'">
+  <title>DON'T PANIC // PQC Scanner</title>
+  <link rel="icon" href="assets/marvin.png">
+  <link rel="stylesheet" href="scan.css">
+  <script src="scan.js" defer></script>
+</head>
+<body>
+  <header class="nav">
+    <a class="brand" href="./"><img src="assets/marvin.png" alt="" width="49" height="49"><span><strong>DON'T PANIC</strong><small>// PQC Scanner</small></span></a>
+    <nav aria-label="Project"><a href="https://github.com/MahdiHedhli/PQC-Scanner#run-a-live-scan">Internal scanner</a><a href="https://github.com/MahdiHedhli/PQC-Scanner">GitHub</a></nav>
+  </header>
+  <main>
+    <header class="hero">
+      <p class="eyebrow">Post-quantum cryptography</p>
+      <h1>External TLS check</h1>
+      <p>See the key exchange and certificate algorithms used by one public HTTPS hostname you control.</p>
+      <div class="scope" aria-label="Scan scope"><span>One hostname</span><span>Port 443</span><span>Ownership proof required</span></div>
+    </header>
+    <section class="panel" aria-labelledby="scope-title">
+      <h2 id="scope-title">Set the scan scope</h2>
+      <form id="scope-form">
+        <label for="hostname">Public hostname</label>
+        <div class="form-row"><input id="hostname" required maxlength="254" placeholder="www.example.com" autocapitalize="off" spellcheck="false" autocomplete="off"><button class="primary" id="generate" type="submit">Generate proof</button></div>
+        <details class="options"><summary>GitHub Pages project site</summary><label for="project">Repository folder (optional)</label><input id="project" maxlength="64" placeholder="my-project" autocapitalize="off" spellcheck="false" autocomplete="off"><p>Use this for <code>username.github.io/repository/</code>. Enter the repository folder and use <code>username.github.io</code> as the hostname. A static site published from a branch can use <code>.nojekyll</code> to include the <code>.well-known</code> folder.</p></details>
+      </form>
+      <p id="status" role="status" hidden></p>
+      <section id="proof-panel" class="step" hidden aria-labelledby="proof-heading">
+        <h2 id="proof-heading">Verify control</h2>
+        <p>Publish the downloaded file at this URL, then run the check within 20 minutes.</p>
+        <code id="proof-url" class="proof-url"></code>
+        <div class="actions"><button id="download" type="button">Download proof file</button><button id="run" class="primary" type="button">Run TLS check</button></div>
+      </section>
+    </section>
+    <section id="results" class="panel" hidden aria-labelledby="results-heading">
+      <div class="result-heading"><h2 id="results-heading">Observed TLS</h2><span id="verdict"></span></div>
+      <dl id="fields"></dl>
+      <p class="small">A successful public certificate chain and hostname check applied to this connection. Remove the proof file when you’re done.</p>
+    </section>
+    <section class="notes" aria-label="Coverage and privacy">
+      <div><h2>What this check covers</h2><p>One TLS handshake from the scan service. A CDN, another address, or another client may negotiate different settings. Use the local workbench for SSH, private endpoints, and application evidence.</p></div>
+      <div><h2>What the service receives</h2><p>The backend receives the public hostname, verification details, and signed request. The private key stays in this tab. The scanner keeps no results database.</p></div>
+    </section>
+  </main>
+</body>
+</html>
