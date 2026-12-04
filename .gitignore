@@ -3,3 +3,10 @@ __pycache__/
 /inventory-run*/
 /.local/
 /.demo-local/
+scope.json
+!/examples/scope.json
+access-key
+workbench.sqlite3
+workbench.sqlite3-*
+inventory.json
+findings.csv
