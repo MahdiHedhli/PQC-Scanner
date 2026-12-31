@@ -147,6 +147,13 @@ class Workbench:
             ("nist-8547", "NIST IR 8547 · Transition to Post-Quantum Cryptography Standards",
              "https://csrc.nist.gov/pubs/ir/8547/final", "2026-10-27", "tracking",
              "NIST transition guidance and timelines for quantum-vulnerable public-key algorithms."),
+            ("usg-pqc-2026-12-30", "USG Follow-Up Joint Statement on Post-Quantum Cryptography",
+             "https://www.nsa.gov/Press-Room/Press-Releases-Statements/Press-Release-View/Article/4687735/usg-follow-up-joint-statement-on-post-quantum-cryptography/",
+             "2026-12-30", "tracking",
+             "Accelerated migration priorities for DSA, deprecated DH groups, pairing-based cryptography, and elliptic curves other than P-384 or P-521."),
+            ("nist-crypto-transitions", "NIST Cryptographic Algorithm Transitions",
+             "https://csrc.nist.gov/projects/crypto-transitions", "2026-12-30", "tracking",
+             "NIST statuses and dates that supersede SP 800-131A and IR 8547, including the December 31, 2027 disallowance of curves smaller than 384 bits."),
         ):
             db.execute("INSERT OR IGNORE INTO advisories VALUES (?, ?, ?, ?, ?, ?)", row)
         seed = self.directory / "initial-tasks.json"

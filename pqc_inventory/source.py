@@ -6,7 +6,7 @@ import stat
 from contextlib import closing, contextmanager
 from pathlib import Path
 
-from .policy import finding
+from .policy import assess_algorithm, finding
 from .scope import validate_source_path
 
 MAX_BYTES = 1024 * 1024
@@ -22,12 +22,18 @@ SKIP_DIRS = {
 }
 RULES = (
     ("RSA", "", r"RSA(?:[-_ ]?(?:2048|3072|4096|OAEP|PSS))?|RS(?:256|384|512)|PS(?:256|384|512)|RSAEncryption|SHA(?:256|384|512)withRSA|crypto/rsa"),
-    ("ECDSA", "signature", r"ECDSA|ES(?:256|384|512)|SHA(?:256|384|512)withECDSA|crypto/ecdsa"),
-    ("EdDSA", "signature", r"EdDSA|Ed25519(?:PrivateKey|PublicKey)?|Ed448(?:PrivateKey|PublicKey)?|crypto/ed25519"),
-    ("DSA", "signature", r"SHA(?:1|224|256)withDSA|crypto/dsa|ssh-dss|dsa\.generate_private_key"),
+    ("ECDSA P-256", "signature", r"ES256|ECDSA[-_ ]?P-256|ecdsa[-_]?secp256r1|SHA256withECDSA"),
+    ("ECDSA", "signature", r"ECDSA|ES(?:384|512)|SHA(?:384|512)withECDSA|crypto/ecdsa"),
+    ("Ed25519", "signature", r"Ed25519(?:PrivateKey|PublicKey)?|ssh-ed25519|crypto/ed25519"),
+    ("Ed448", "signature", r"Ed448(?:PrivateKey|PublicKey)?"),
+    ("EdDSA", "signature", r"EdDSA"),
+    ("DSA", "signature", r"\bDSA\b|SHA(?:1|224|256)withDSA|crypto/dsa|ssh-dss|dsa\.generate_private_key"),
+    ("IKE DH group 22/23/24", "key_establishment", r"IKE(?:v2)?[-_ ]?[Gg]roups?[-_ ]?2[234]|DH[-_ ]?[Gg]roups?[-_ ]?2[234]|RFC[-_ ]?5114"),
     ("DH/MQV", "key_establishment", r"DHE?|MQV|ECMQV|FFDHE(?:2048|3072|4096|6144|8192)|DiffieHellman|Diffie-Hellman|diffie-hellman-group\S*"),
-    ("ECDH", "key_establishment", r"ECDHE?|X25519(?:PrivateKey|PublicKey)?|X448(?:PrivateKey|PublicKey)?|crypto/ecdh"),
-    ("pairing-based cryptography", "", r"BLS12[-_]?381|BN254|BN256|pairing[-_ ]based"),
+    ("ECDH P-256", "key_establishment", r"ECDH[-_ ]?P-256|ecdh[-_]?sha2[-_]?nistp256|X25519(?:PrivateKey|PublicKey)?"),
+    ("X448", "key_establishment", r"X448(?:PrivateKey|PublicKey)?"),
+    ("ECDH", "key_establishment", r"ECDHE?|crypto/ecdh"),
+    ("pairing-based cryptography", "signature", r"BLS12[-_]?381|BN254|BN256|pairing[-_ ]based"),
     ("ML-KEM", "key_establishment", r"ML[-_]?KEM(?:[-_]?(?:512|768|1024))?|X25519MLKEM768|SecP(?:256r1MLKEM768|384r1MLKEM1024)|crypto/mlkem"),
     ("ML-DSA", "signature", r"ML[-_]?DSA(?:[-_]?(?:44|65|87))?"),
     ("SLH-DSA", "signature", r"SLH[-_]?DSA"),
@@ -135,10 +141,16 @@ def collect(asset, source_base, relative, base_fd, stats, results):
                 for algorithm, use, matcher in MATCHERS:
                     if not matcher.search(line):
                         continue
+                    note = "Verify the referenced code, dependency, or configuration in the deployed application."
+                    assess_use = use or ("signature" if algorithm == "RSA" else "")
+                    if assess_use:
+                        _, policy_note = assess_algorithm(
+                            asset["profile"], "application_crypto", assess_use, algorithm,
+                        )
+                        if policy_note:
+                            note = f"{note} {policy_note}"
                     results.append(finding(asset, "application_crypto", use, "source_match", str(source_base / path),
-                                           algorithm, status="review_required",
-                                           note="Verify the referenced code, dependency, or configuration in the deployed application.",
-                                           line=number))
+                                           algorithm, status="review_required", note=note, line=number))
                     if len(results) >= MAX_HITS:
                         stats["truncated"] = True
                         return

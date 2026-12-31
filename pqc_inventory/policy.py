@@ -23,11 +23,62 @@ CLASSICAL_SIGNATURE = re.compile(
     r"|ecdsa(?:withsha(?:1|224|256|384|512)|secp\d+r1sha(?:256|384|512)"
     r"|brainpoolp\d+r1sha(?:256|384|512)|sha2nistp(?:256|384|521))?"
     r"|eddsa|ed25519|ed448|dsa(?:withsha(?:1|224|256))?|idecpublickey|ec"
-    r"|ssh(?:rsa|dss|ed25519)|sksshed25519|skecdsasha2nistp256|(?:rs|ps|es)(?:256|384|512))"
+    r"|ssh(?:rsa|dss|ed25519)|sksshed25519|skecdsasha2nistp256|(?:rs|ps|es)(?:256|384|512)"
+    r"|p(?:192|224|256|384|521)|(?:prime|secp)(?:192|224|256|384|521)[rv]1|nistp(?:256|384|521)"
+    r"|x25519|x448|curve(?:25519|448))"
+)
+CLASSICAL_KEY = re.compile(
+    r"(?:x25519|x448|p(?:192|224|256|384|521)|(?:prime|secp)\d+[rv]1|nistp(?:256|384|521)"
+    r"|brainpoolp\d+r1(?:tls\d+)?|ffdhe\d+|(?:ff|ec)?dh(?:e)?\d*|(?:ec|ff)?mqv|ecdhsha2\w+"
+    r"|diffiehellman\w+|curve(?:25519|448)(?:sha\w+)?|rsa(?:oaep|esoaep|keytransport)?\d*"
+    r"|(?:ike|ikev2|dh)?group(?:1|2|5|14|15|16|17|18|22|23|24)|modp(?:768|1024|1536|2048)\w*"
+    r"|dhmqv)"
 )
 CONTROLLED_STATEFUL_SIGNATURE_DOMAINS = {
     "software_signing", "firmware_signing", "hardware_root_of_trust",
 }
+PQC_TARGET = (
+    "Replace key establishment with ML-KEM (FIPS 203) and signatures with ML-DSA (FIPS 204) "
+    "or SLH-DSA (FIPS 205). Interim: algorithms that remain approved in NIST's revised guidelines. "
+    "National security systems: CNSA 2.0, or CNSA 1.0 until 2.0 implementations are feasible."
+)
+IMMEDIATE_NOTE = (
+    "Immediate mitigation is required: reconfigure to approved cryptography, apply compensating "
+    "controls that remove adversary exposure, or add protection layers until full migration. "
+    + PQC_TARGET
+)
+ACCELERATED_ECC_NOTE = (
+    "NIST deprecated elliptic curves smaller than 384 bits, including P-256 and Ed25519, on "
+    "December 30, 2026 and recommends migrating off them now. After December 31, 2027 those "
+    "curves are disallowed except legacy use: verifying signatures and recomputing keys for "
+    "information that is already protected. Transition quickly per the NSA CSA and NIST/CISA guidance. "
+    + PQC_TARGET
+)
+LATER_CLASSICAL_NOTE = (
+    "Classical public-key cryptography remains quantum-vulnerable. NIST plans to deprecate RSA "
+    "and elliptic-curve cryptography on P-384 and larger curves after December 31, 2028, with "
+    "quantum-vulnerable public-key algorithms planned to be generally disallowed after "
+    "December 31, 2032. "
+    + PQC_TARGET
+)
+LARGER_CURVE = re.compile(
+    r"(?:p(?:384|521)|(?:prime|secp)(?:384|521)[rv]1|nistp(?:384|521)|brainpoolp(?:384|512)r1|"
+    r"ed448|x448|curve448|sha2nistp(?:384|521)|secp(?:384|521)r1sha|withsha(?:384|512)|"
+    r"es(?:384|512)|ecdhsha2nistp(?:384|521)|skecdsasha2nistp384)"
+)
+SMALLER_CURVE = re.compile(
+    r"(?:p(?:192|224|256)|(?:prime|secp)(?:192|224|256)[rv]1|nistp256|brainpoolp(?:160|192|224|256|320)r1|"
+    r"ed25519|x25519|curve25519|sha2nistp256|secp256r1sha|withsha256|es256|"
+    r"ecdhsha2nistp256|skecdsasha2nistp256|sksshed25519)"
+)
+DEPRECATED_DH = re.compile(
+    r"(?:group(?:22|23|24)|(?:ike(?:v2)?|dh)?group(?:1|2|5)(?!\d)|rfc5114|"
+    r"diffiehellmangroup(?:1|2|5)sha|modp(?:768|1024|1536)(?:sha\w+)?|"
+    r"ffdhe(?:512|768|1024|1536)|dh(?:e)?(?:768|1024|1536))"
+)
+DSA_NAME = re.compile(
+    r"(?:dsa(?:withsha(?:1|224|256))?|sshdss|dss|sha(?:1|224|256)withdsa|cryptodsa)"
+)
 
 
 def normalize(name):
@@ -37,13 +88,80 @@ def normalize(name):
 TLS_PQ = {normalize(group) for group in TLS_GROUPS}
 
 
+def is_pairing(key):
+    return key.startswith(("pairingbased", "bls12")) or key in {"bls", "bn254", "bn256"} or "pairing" in key
+
+
+def is_dsa(key):
+    if "mldsa" in key or "slhdsa" in key:
+        return False
+    return bool(DSA_NAME.fullmatch(key) or key == "dsa")
+
+
+def is_deprecated_dh(key):
+    return bool(DEPRECATED_DH.search(key))
+
+
+def is_larger_curve(key):
+    return bool(LARGER_CURVE.search(key))
+
+
+def is_accelerated_ecc(key):
+    if is_larger_curve(key) and not SMALLER_CURVE.search(key):
+        return False
+    if SMALLER_CURVE.search(key):
+        return True
+    return key in {
+        "eddsa", "ecdsa", "ecdh", "ec", "idecpublickey", "ecdhe", "ecc",
+        "ellipticcurve", "primefieldec",
+    }
+
+
+def unrecognized_pqc_composite(key):
+    return any(token in key for token in ("mlkem", "mldsa", "slhdsa")) and key not in TLS_PQ
+
+
+def algorithm_urgency(use, name):
+    """Return immediate, accelerated, or empty for a public-key observation."""
+    key = normalize(name)
+    if not key or unrecognized_pqc_composite(key):
+        return ""
+    if is_pairing(key) or is_dsa(key) or is_deprecated_dh(key):
+        return "immediate"
+    if is_accelerated_ecc(key):
+        return "accelerated"
+    return ""
+
+
+def public_key_note(use, name, fallback):
+    urgency = algorithm_urgency(use, name)
+    if urgency == "immediate":
+        if is_dsa(normalize(name)):
+            lead = "DSA was observed. NIST currently disallows DSA signing; verification is legacy use only. "
+        elif is_deprecated_dh(normalize(name)):
+            lead = (
+                "A deprecated Diffie-Hellman group was observed, such as IKE groups 22, 23, or 24 "
+                "or a modulus below 2048 bits. NIST currently disallows finite-field DH with "
+                "FIPS 186-type parameters and with primes below 2048 bits. "
+            )
+        else:
+            lead = "Pairing-based public-key cryptography was observed. "
+        return "migration_needed", lead + IMMEDIATE_NOTE
+    if urgency == "accelerated":
+        return "migration_needed", (
+            "Elliptic-curve cryptography smaller than 384 bits, or a curve other than P-384 or P-521, "
+            "was observed. " + ACCELERATED_ECC_NOTE
+        )
+    return "migration_needed", fallback + " " + LATER_CLASSICAL_NOTE
+
+
 def assess_algorithm(profile, domain, use, name):
     """Classify the particular use of an observed or verified algorithm."""
     key = normalize(name)
-    if use in {"key_establishment", "signature"} and (
-        key.startswith(("pairingbased", "bls12")) or key in {"bls", "bn254", "bn256"}
-    ):
-        return "migration_needed", "Pairing-based public-key cryptography was observed."
+    if is_pairing(key) and use in {"", "key_establishment", "signature"}:
+        return public_key_note(use or "signature", name, "")
+    if is_dsa(key) and use in {"", "signature"}:
+        return public_key_note("signature", name, "")
     if use == "key_establishment":
         if key in {"mlkem1024", "mlkem1024sha384", "mlkem1024sha384opensshcom"}:
             return "pqc_observed", "ML-KEM-1024 was observed for key establishment."
@@ -51,8 +169,11 @@ def assess_algorithm(profile, domain, use, name):
             if profile == "cnsa2":
                 return "review_required", "Review this construction against the applicable CNSA 2.0 protocol profile."
             return "pqc_observed", "A post-quantum key establishment algorithm or hybrid was observed."
-        if re.fullmatch(r"(?:x25519|x448|p(?:256|384|521)|(?:prime|secp)\d+[rv]1|brainpoolp\d+r1(?:tls\d+)?|ffdhe\d+|(?:ff|ec)?dh(?:e)?\d*|(?:ec|ff)?mqv|ecdhsha2\w+|diffiehellman\w+|curve(?:25519|448)sha\w+|rsa(?:oaep|esoaep|keytransport)?\d*|(?:ike|ikev2|dh)group2[234])", key):
-            return "migration_needed", "Classical public-key establishment was observed."
+        if unrecognized_pqc_composite(key):
+            return "unknown", "Review this algorithm identifier and its cryptographic use."
+        if is_deprecated_dh(key) or is_accelerated_ecc(key) or CLASSICAL_KEY.fullmatch(key):
+            fallback = "Classical public-key establishment was observed."
+            return public_key_note(use, name, fallback)
     if use == "signature":
         if key == "sshmldsa87":
             key = "mldsa87"
@@ -69,8 +190,11 @@ def assess_algorithm(profile, domain, use, name):
                 return "pqc_observed", "A stateful hash-based signature was observed. Verify parameters and key-state management."
             return "review_required", "Verify that this use falls within the CNSA 2.0 software or firmware signing allowances."
         ssh_aware = normalize(name.lower().removesuffix("-cert-v01@openssh.com").removesuffix("@openssh.com"))
-        if CLASSICAL_SIGNATURE.fullmatch(ssh_aware):
-            return "migration_needed", "Classical signing or authentication was observed."
+        if unrecognized_pqc_composite(ssh_aware):
+            return "unknown", "Review this algorithm identifier and its cryptographic use."
+        if is_dsa(ssh_aware) or is_accelerated_ecc(ssh_aware) or CLASSICAL_SIGNATURE.fullmatch(ssh_aware):
+            fallback = "Classical signing or authentication was observed."
+            return public_key_note(use, name if not is_dsa(ssh_aware) else ssh_aware, fallback)
     if use == "symmetric":
         if profile == "cnsa2" and re.match(r"(?:aes(?:128|192)|(?:tls)?chacha20|(?:3|triple)des)", key.removeprefix("tls")):
             return "review_required", "Review the symmetric algorithm against the applicable CNSA 2.0 profile."
@@ -99,6 +223,12 @@ def priority(asset, findings):
     pending = any(item["status"] in {"migration_needed", "review_required", "unknown"} for item in findings)
     if not pending:
         return "monitor"
+    if any(
+        item["status"] in {"migration_needed", "review_required"}
+        and algorithm_urgency(item["use"], item["algorithm"]) == "immediate"
+        for item in findings
+    ):
+        return "high"
     if asset["firmware_root"] == "fixed":
         return "high"
     if asset["criticality"] == "critical" or asset["data_lifetime"] == "long_lived":
