@@ -25,11 +25,11 @@ CLASSICAL_SIGNATURE = re.compile(
     r"|eddsa|ed25519|ed448|dsa(?:withsha(?:1|224|256))?|idecpublickey|ec"
     r"|ssh(?:rsa|dss|ed25519)|sksshed25519|skecdsasha2nistp256|(?:rs|ps|es)(?:256|384|512)"
     r"|p(?:192|224|256|384|521)|(?:prime|secp)(?:192|224|256|384|521)[rv]1|nistp(?:256|384|521)"
-    r"|x25519|x448|curve(?:25519|448))"
+    r"|brainpoolp\d+r1|sect\d+[kr]1|x25519|x448|curve(?:25519|448))"
 )
 CLASSICAL_KEY = re.compile(
     r"(?:x25519|x448|p(?:192|224|256|384|521)|(?:prime|secp)\d+[rv]1|nistp(?:256|384|521)"
-    r"|brainpoolp\d+r1(?:tls\d+)?|ffdhe\d+|(?:ff|ec)?dh(?:e)?\d*|(?:ec|ff)?mqv|ecdhsha2\w+"
+    r"|brainpoolp\d+r1(?:tls\d+)?|sect\d+[kr]1|ffdhe\d+|(?:ff|ec)?dh(?:e)?\d*|(?:ec|ff)?mqv|ecdhsha2\w+"
     r"|diffiehellman\w+|curve(?:25519|448)(?:sha\w+)?|rsa(?:oaep|esoaep|keytransport)?\d*"
     r"|(?:ike|ikev2|dh)?group(?:1|2|5|14|15|16|17|18|22|23|24)|modp(?:768|1024|1536|2048)\w*"
     r"|dhmqv)"
@@ -61,16 +61,19 @@ LATER_CLASSICAL_NOTE = (
     "December 31, 2032. "
     + PQC_TARGET
 )
-LARGER_CURVE = re.compile(
+NAMED_LARGER_CURVE = re.compile(
     r"(?:p(?:384|521)|(?:prime|secp)(?:384|521)[rv]1|nistp(?:384|521)|brainpoolp(?:384|512)r1|"
-    r"ed448|x448|curve448|sha2nistp(?:384|521)|secp(?:384|521)r1sha|withsha(?:384|512)|"
+    r"sect(?:409|571)[kr]1|ed448|x448|curve448|sha2nistp(?:384|521)|secp(?:384|521)r1sha|"
     r"es(?:384|512)|ecdhsha2nistp(?:384|521)|skecdsasha2nistp384)"
 )
-SMALLER_CURVE = re.compile(
+NAMED_SMALLER_CURVE = re.compile(
     r"(?:p(?:192|224|256)|(?:prime|secp)(?:192|224|256)[rv]1|nistp256|brainpoolp(?:160|192|224|256|320)r1|"
-    r"ed25519|x25519|curve25519|sha2nistp256|secp256r1sha|withsha256|es256|"
+    r"sect(?:163|233|283)[kr]1|ed25519|x25519|curve25519|sha2nistp256|secp256r1sha|es256|"
     r"ecdhsha2nistp256|skecdsasha2nistp256|sksshed25519)"
 )
+HASH_HINT_LARGER = re.compile(r"(?:withsha(?:384|512)|sha(?:384|512)withecdsa)")
+HASH_HINT_SMALLER = re.compile(r"(?:withsha256|sha256withecdsa)")
+NON_NIST_CURVE = re.compile(r"(?:brainpoolp\d+r1|sect\d+[kr]1)")
 DEPRECATED_DH = re.compile(
     r"(?:group(?:22|23|24)|(?:ike(?:v2)?|dh)?group(?:1|2|5)(?!\d)|rfc5114|"
     r"diffiehellmangroup(?:1|2|5)sha|modp(?:768|1024|1536)(?:sha\w+)?|"
@@ -102,14 +105,22 @@ def is_deprecated_dh(key):
     return bool(DEPRECATED_DH.search(key))
 
 
+def ssh_aware(name):
+    return name.lower().removesuffix("-cert-v01@openssh.com").removesuffix("@openssh.com")
+
+
 def is_larger_curve(key):
-    return bool(LARGER_CURVE.search(key))
+    return bool(NAMED_LARGER_CURVE.search(key))
 
 
 def is_accelerated_ecc(key):
-    if is_larger_curve(key) and not SMALLER_CURVE.search(key):
+    if NAMED_LARGER_CURVE.search(key):
         return False
-    if SMALLER_CURVE.search(key):
+    if NAMED_SMALLER_CURVE.search(key):
+        return True
+    if HASH_HINT_LARGER.search(key):
+        return False
+    if HASH_HINT_SMALLER.search(key):
         return True
     return key in {
         "eddsa", "ecdsa", "ecdh", "ec", "idecpublickey", "ecdhe", "ecc",
@@ -123,7 +134,7 @@ def unrecognized_pqc_composite(key):
 
 def algorithm_urgency(use, name):
     """Return immediate, accelerated, or empty for a public-key observation."""
-    key = normalize(name)
+    key = normalize(ssh_aware(name) if name else "")
     if not key or unrecognized_pqc_composite(key):
         return ""
     if is_pairing(key) or is_dsa(key) or is_deprecated_dh(key):
@@ -133,12 +144,26 @@ def algorithm_urgency(use, name):
     return ""
 
 
+def curve_note(name):
+    key = normalize(ssh_aware(name) if name else "")
+    if "brainpool" in key:
+        return (
+            " Brainpool curves are not NIST SP 800-186 approved curves; NIST assigns non-approved "
+            "curves the transition status for their security strength."
+        )
+    if NON_NIST_CURVE.search(key):
+        return " This named curve is classified by field size against the NIST transition schedule."
+    return ""
+
+
 def public_key_note(use, name, fallback):
     urgency = algorithm_urgency(use, name)
+    extra = curve_note(name)
     if urgency == "immediate":
-        if is_dsa(normalize(name)):
+        key = normalize(ssh_aware(name) if name else "")
+        if is_dsa(key):
             lead = "DSA was observed. NIST currently disallows DSA signing; verification is legacy use only. "
-        elif is_deprecated_dh(normalize(name)):
+        elif is_deprecated_dh(key):
             lead = (
                 "A deprecated Diffie-Hellman group was observed, such as IKE groups 22, 23, or 24 "
                 "or a modulus below 2048 bits. NIST currently disallows finite-field DH with "
@@ -150,9 +175,9 @@ def public_key_note(use, name, fallback):
     if urgency == "accelerated":
         return "migration_needed", (
             "Elliptic-curve cryptography smaller than 384 bits, or a curve other than P-384 or P-521, "
-            "was observed. " + ACCELERATED_ECC_NOTE
+            "was observed. " + ACCELERATED_ECC_NOTE + extra
         )
-    return "migration_needed", fallback + " " + LATER_CLASSICAL_NOTE
+    return "migration_needed", fallback + " " + LATER_CLASSICAL_NOTE + extra
 
 
 def assess_algorithm(profile, domain, use, name):
@@ -165,7 +190,7 @@ def assess_algorithm(profile, domain, use, name):
     if use == "key_establishment":
         if key in {"mlkem1024", "mlkem1024sha384", "mlkem1024sha384opensshcom"}:
             return "pqc_observed", "ML-KEM-1024 was observed for key establishment."
-        if key in TLS_PQ or name.lower() in SSH_PQ:
+        if key == "mlkem" or key in TLS_PQ or name.lower() in SSH_PQ:
             if profile == "cnsa2":
                 return "review_required", "Review this construction against the applicable CNSA 2.0 protocol profile."
             return "pqc_observed", "A post-quantum key establishment algorithm or hybrid was observed."
@@ -177,9 +202,11 @@ def assess_algorithm(profile, domain, use, name):
     if use == "signature":
         if key == "sshmldsa87":
             key = "mldsa87"
-        if key in {"mldsa44", "mldsa65", "mldsa87"}:
-            if profile == "cnsa2" and key != "mldsa87":
+        if key == "mldsa" or key in {"mldsa44", "mldsa65", "mldsa87"}:
+            if profile == "cnsa2" and key not in {"mldsa", "mldsa87"}:
                 return "migration_needed", "Review migration to ML-DSA-87 for this CNSA 2.0 use."
+            if profile == "cnsa2" and key == "mldsa":
+                return "review_required", "Review the signing algorithm against CNSA 2.0."
             return "pqc_observed", "ML-DSA was observed for signing or authentication."
         if key.startswith("slhdsa"):
             if profile == "cnsa2":
@@ -189,12 +216,15 @@ def assess_algorithm(profile, domain, use, name):
             if profile == "enterprise" or domain in CONTROLLED_STATEFUL_SIGNATURE_DOMAINS:
                 return "pqc_observed", "A stateful hash-based signature was observed. Verify parameters and key-state management."
             return "review_required", "Verify that this use falls within the CNSA 2.0 software or firmware signing allowances."
-        ssh_aware = normalize(name.lower().removesuffix("-cert-v01@openssh.com").removesuffix("@openssh.com"))
-        if unrecognized_pqc_composite(ssh_aware):
+        ssh_key = normalize(ssh_aware(name))
+        if unrecognized_pqc_composite(ssh_key):
             return "unknown", "Review this algorithm identifier and its cryptographic use."
-        if is_dsa(ssh_aware) or is_accelerated_ecc(ssh_aware) or CLASSICAL_SIGNATURE.fullmatch(ssh_aware):
+        if (
+            is_dsa(ssh_key) or is_accelerated_ecc(ssh_key) or is_larger_curve(ssh_key)
+            or CLASSICAL_SIGNATURE.fullmatch(ssh_key) or ssh_key.startswith("ecdsa")
+        ):
             fallback = "Classical signing or authentication was observed."
-            return public_key_note(use, name if not is_dsa(ssh_aware) else ssh_aware, fallback)
+            return public_key_note(use, name, fallback)
     if use == "symmetric":
         if profile == "cnsa2" and re.match(r"(?:aes(?:128|192)|(?:tls)?chacha20|(?:3|triple)des)", key.removeprefix("tls")):
             return "review_required", "Review the symmetric algorithm against the applicable CNSA 2.0 profile."

@@ -192,6 +192,87 @@ class ScopeAndPolicyTests(unittest.TestCase):
             self.assertTrue(any(item["algorithm"] == "DSA" for item in findings))
             self.assertTrue(any(item["algorithm"] == "IKE DH group 22/23/24" for item in findings))
 
+    def test_source_pqc_and_curve_labels_keep_policy_advice(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            app = root / "app"
+            app.mkdir()
+            (app / "crypto.py").write_text(
+                "pq = 'ML-DSA-65'\nslh = 'SLH-DSA-SHA2-128s'\n"
+                "legacy = 'DSA'\nbig = 'ES384'\nhuge = 'ES512'\nsmall = 'ES256'\n"
+            )
+            scope = root / "scope.json"
+            scope.write_text(json.dumps({"schema_version": 1, "assets": [
+                {"id": "app", "source_roots": ["app"]}
+            ]}))
+            output = root / "reports"
+            self.assertEqual(main([str(scope), "--out", str(output)]), 0)
+            findings = [
+                item for item in json.loads((output / "inventory.json").read_text())["assets"][0]["findings"]
+                if item["method"] == "source_match"
+            ]
+            algorithms = {item["algorithm"] for item in findings}
+            self.assertIn("ML-DSA", algorithms)
+            self.assertIn("SLH-DSA", algorithms)
+            self.assertIn("DSA", algorithms)
+            self.assertEqual(
+                [item["algorithm"] for item in findings if item["details"].get("line") == 1],
+                ["ML-DSA"],
+            )
+            self.assertEqual(
+                [item["algorithm"] for item in findings if item["details"].get("line") == 2],
+                ["SLH-DSA"],
+            )
+            mldsa = next(item for item in findings if item["algorithm"] == "ML-DSA")
+            slhdsa = next(item for item in findings if item["algorithm"] == "SLH-DSA")
+            self.assertNotIn("Immediate mitigation", mldsa["note"])
+            self.assertNotIn("Immediate mitigation", slhdsa["note"])
+            self.assertIn("ML-DSA was observed for signing or authentication.", mldsa["note"])
+            self.assertIn("SLH-DSA signing algorithm was observed", slhdsa["note"])
+            p384 = next(item for item in findings if item["algorithm"] == "ECDSA P-384")
+            p521 = next(item for item in findings if item["algorithm"] == "ECDSA P-521")
+            p256 = next(item for item in findings if item["algorithm"] == "ECDSA P-256")
+            self.assertIn("December 31, 2028", p384["note"])
+            self.assertNotIn("December 31, 2027", p384["note"])
+            self.assertIn("December 31, 2028", p521["note"])
+            self.assertIn("December 31, 2027", p256["note"])
+
+    def test_named_curve_wins_over_hash_and_brainpool_maps_by_size(self):
+        status, note = assess_algorithm("enterprise", "pki", "signature", "ECDSA-P384-with-SHA256")
+        self.assertEqual(status, "migration_needed")
+        self.assertIn("December 31, 2028", note)
+        self.assertNotIn("December 31, 2027", note)
+        status, note = assess_algorithm("enterprise", "pki", "signature", "ECDSA-P521-with-SHA256")
+        self.assertEqual(status, "migration_needed")
+        self.assertIn("December 31, 2028", note)
+        status, note = assess_algorithm("enterprise", "pki", "signature", "brainpoolP384r1")
+        self.assertEqual(status, "migration_needed")
+        self.assertIn("December 31, 2028", note)
+        self.assertIn("not NIST SP 800-186", note)
+        status, note = assess_algorithm("enterprise", "pki", "signature", "brainpoolP256r1")
+        self.assertEqual(status, "migration_needed")
+        self.assertIn("December 31, 2027", note)
+        self.assertIn("not NIST SP 800-186", note)
+        status, note = assess_algorithm("enterprise", "pki", "signature", "sect571r1")
+        self.assertEqual(status, "migration_needed")
+        self.assertIn("December 31, 2028", note)
+        status, note = assess_algorithm("enterprise", "pki", "key_establishment", "brainpoolP384r1")
+        self.assertEqual(status, "migration_needed")
+        self.assertIn("December 31, 2028", note)
+
+    def test_ssh_dss_certificate_identifier_raises_priority(self):
+        asset = {
+            "id": "edge", "profile": "enterprise", "firmware_root": "updatable",
+            "criticality": "standard", "data_lifetime": "short_lived",
+            "exposure": "internal", "dependency_reach": "limited",
+        }
+        plain = finding(asset, "network_transport", "signature", "advertised", "ssh", "ssh-dss")
+        cert = finding(asset, "network_transport", "signature", "advertised", "ssh", "ssh-dss-cert-v01@openssh.com")
+        self.assertEqual(plain["status"], "migration_needed")
+        self.assertIn("Immediate mitigation", cert["note"])
+        self.assertEqual(priority(asset, [plain]), "high")
+        self.assertEqual(priority(asset, [cert]), "high")
+
     def test_mixed_endpoint_evidence_marks_coverage_partial(self):
         with tempfile.TemporaryDirectory() as tmp:
             scope = Path(tmp) / "scope.json"
