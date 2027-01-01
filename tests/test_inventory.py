@@ -15,8 +15,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from pqc_inventory.__main__ import gather_asset, main
-from pqc_inventory.network import CNSA_PROBE, openssl_capabilities, parse_tls, probe_ssh, scan_endpoint
-from pqc_inventory.policy import assess_algorithm, finding
+from pqc_inventory.network import CNSA_PROBE, openssl_capabilities, parse_tls, probe_ssh, scan_endpoint, tls_findings
+from pqc_inventory.policy import assess_algorithm, finding, priority
 from pqc_inventory.scope import load_scope, parse_endpoint
 
 ASSET = {"id": "svc", "profile": "enterprise"}
@@ -121,6 +121,158 @@ class ScopeAndPolicyTests(unittest.TestCase):
         self.assertEqual(assess_algorithm("enterprise", "network_transport", "key_establishment", "mlkem768x25519-sha256@openssh.com")[0], "pqc_observed")
         self.assertEqual(assess_algorithm("enterprise", "pki", "signature", "ecdsa_secp256r1_mldsa65")[0], "unknown")
 
+    def test_usg_joint_statement_priorities(self):
+        immediate = (
+            ("signature", "DSA"), ("signature", "ssh-dss"), ("signature", "DSA-with-SHA256"),
+            ("key_establishment", "IKE group 22"), ("key_establishment", "IKEv2 group 23"),
+            ("key_establishment", "DH group 24"), ("key_establishment", "diffie-hellman-group1-sha1"),
+            ("signature", "BLS12-381"), ("key_establishment", "BN254"),
+        )
+        accelerated = (
+            ("key_establishment", "P-256"), ("key_establishment", "secp256r1"),
+            ("key_establishment", "X25519"), ("key_establishment", "ecdh-sha2-nistp256"),
+            ("signature", "ECDSA-P-256"), ("signature", "ecdsa_secp256r1_sha256"),
+            ("signature", "ES256"), ("signature", "Ed25519"), ("signature", "ssh-ed25519"),
+            ("signature", "prime256v1"),
+        )
+        later = (
+            ("key_establishment", "P-384"), ("key_establishment", "P-521"),
+            ("signature", "ecdsa_secp384r1_sha384"), ("signature", "Ed448"),
+            ("signature", "RSA-3072"), ("key_establishment", "FFDHE3072"),
+            ("key_establishment", "diffie-hellman-group14-sha256"),
+        )
+        for use, name in immediate:
+            with self.subTest(name=name):
+                status, note = assess_algorithm("enterprise", "pki", use, name)
+                self.assertEqual(status, "migration_needed")
+                self.assertIn("Immediate mitigation", note)
+        for use, name in accelerated:
+            with self.subTest(name=name):
+                status, note = assess_algorithm("enterprise", "network_transport", use, name)
+                self.assertEqual(status, "migration_needed")
+                self.assertIn("December 31, 2027", note)
+                self.assertNotIn("Immediate mitigation", note)
+        for use, name in later:
+            with self.subTest(name=name):
+                status, note = assess_algorithm("enterprise", "pki", use, name)
+                self.assertEqual(status, "migration_needed")
+                self.assertIn("December 31, 2028", note)
+                self.assertNotIn("Immediate mitigation", note)
+        self.assertEqual(assess_algorithm("enterprise", "network_transport", "key_establishment", "ML-KEM-768")[0], "pqc_observed")
+        self.assertEqual(assess_algorithm("enterprise", "network_transport", "key_establishment", "X25519MLKEM768")[0], "pqc_observed")
+        self.assertEqual(assess_algorithm("enterprise", "pki", "signature", "ML-DSA-65")[0], "pqc_observed")
+        asset = {
+            "id": "edge", "profile": "enterprise", "firmware_root": "updatable",
+            "criticality": "standard", "data_lifetime": "short_lived",
+            "exposure": "internal", "dependency_reach": "limited",
+        }
+        dsa = finding(asset, "pki", "signature", "imported", "record", "DSA")
+        self.assertEqual(priority(asset, [dsa]), "high")
+        p384 = finding(asset, "pki", "signature", "imported", "record", "ecdsa_secp384r1_sha384")
+        self.assertEqual(priority(asset, [p384]), "standard")
+
+    def test_source_matches_include_joint_statement_advice(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            app = root / "app"
+            app.mkdir()
+            (app / "crypto.py").write_text(
+                "sig = 'DSA'\nkex = 'IKE group 22'\ncurve = 'Ed25519'\npairing = 'BLS12-381'\n"
+            )
+            scope = root / "scope.json"
+            scope.write_text(json.dumps({"schema_version": 1, "assets": [
+                {"id": "app", "source_roots": ["app"]}
+            ]}))
+            output = root / "reports"
+            self.assertEqual(main([str(scope), "--out", str(output)]), 0)
+            findings = json.loads((output / "inventory.json").read_text())["assets"][0]["findings"]
+            notes = " ".join(item["note"] for item in findings if item["method"] == "source_match")
+            self.assertIn("Immediate mitigation", notes)
+            self.assertIn("December 31, 2027", notes)
+            self.assertTrue(any(item["algorithm"] == "DSA" for item in findings))
+            self.assertTrue(any(item["algorithm"] == "IKE DH group 22/23/24" for item in findings))
+
+    def test_source_pqc_and_curve_labels_keep_policy_advice(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            app = root / "app"
+            app.mkdir()
+            (app / "crypto.py").write_text(
+                "pq = 'ML-DSA-65'\nslh = 'SLH-DSA-SHA2-128s'\n"
+                "legacy = 'DSA'\nbig = 'ES384'\nhuge = 'ES512'\nsmall = 'ES256'\n"
+            )
+            scope = root / "scope.json"
+            scope.write_text(json.dumps({"schema_version": 1, "assets": [
+                {"id": "app", "source_roots": ["app"]}
+            ]}))
+            output = root / "reports"
+            self.assertEqual(main([str(scope), "--out", str(output)]), 0)
+            findings = [
+                item for item in json.loads((output / "inventory.json").read_text())["assets"][0]["findings"]
+                if item["method"] == "source_match"
+            ]
+            algorithms = {item["algorithm"] for item in findings}
+            self.assertIn("ML-DSA", algorithms)
+            self.assertIn("SLH-DSA", algorithms)
+            self.assertIn("DSA", algorithms)
+            self.assertEqual(
+                [item["algorithm"] for item in findings if item["details"].get("line") == 1],
+                ["ML-DSA"],
+            )
+            self.assertEqual(
+                [item["algorithm"] for item in findings if item["details"].get("line") == 2],
+                ["SLH-DSA"],
+            )
+            mldsa = next(item for item in findings if item["algorithm"] == "ML-DSA")
+            slhdsa = next(item for item in findings if item["algorithm"] == "SLH-DSA")
+            self.assertNotIn("Immediate mitigation", mldsa["note"])
+            self.assertNotIn("Immediate mitigation", slhdsa["note"])
+            self.assertIn("ML-DSA was observed for signing or authentication.", mldsa["note"])
+            self.assertIn("SLH-DSA signing algorithm was observed", slhdsa["note"])
+            p384 = next(item for item in findings if item["algorithm"] == "ECDSA P-384")
+            p521 = next(item for item in findings if item["algorithm"] == "ECDSA P-521")
+            p256 = next(item for item in findings if item["algorithm"] == "ECDSA P-256")
+            self.assertIn("December 31, 2028", p384["note"])
+            self.assertNotIn("December 31, 2027", p384["note"])
+            self.assertIn("December 31, 2028", p521["note"])
+            self.assertIn("December 31, 2027", p256["note"])
+
+    def test_named_curve_wins_over_hash_and_brainpool_maps_by_size(self):
+        status, note = assess_algorithm("enterprise", "pki", "signature", "ECDSA-P384-with-SHA256")
+        self.assertEqual(status, "migration_needed")
+        self.assertIn("December 31, 2028", note)
+        self.assertNotIn("December 31, 2027", note)
+        status, note = assess_algorithm("enterprise", "pki", "signature", "ECDSA-P521-with-SHA256")
+        self.assertEqual(status, "migration_needed")
+        self.assertIn("December 31, 2028", note)
+        status, note = assess_algorithm("enterprise", "pki", "signature", "brainpoolP384r1")
+        self.assertEqual(status, "migration_needed")
+        self.assertIn("December 31, 2028", note)
+        self.assertIn("not NIST SP 800-186", note)
+        status, note = assess_algorithm("enterprise", "pki", "signature", "brainpoolP256r1")
+        self.assertEqual(status, "migration_needed")
+        self.assertIn("December 31, 2027", note)
+        self.assertIn("not NIST SP 800-186", note)
+        status, note = assess_algorithm("enterprise", "pki", "signature", "sect571r1")
+        self.assertEqual(status, "migration_needed")
+        self.assertIn("December 31, 2028", note)
+        status, note = assess_algorithm("enterprise", "pki", "key_establishment", "brainpoolP384r1")
+        self.assertEqual(status, "migration_needed")
+        self.assertIn("December 31, 2028", note)
+
+    def test_ssh_dss_certificate_identifier_raises_priority(self):
+        asset = {
+            "id": "edge", "profile": "enterprise", "firmware_root": "updatable",
+            "criticality": "standard", "data_lifetime": "short_lived",
+            "exposure": "internal", "dependency_reach": "limited",
+        }
+        plain = finding(asset, "network_transport", "signature", "advertised", "ssh", "ssh-dss")
+        cert = finding(asset, "network_transport", "signature", "advertised", "ssh", "ssh-dss-cert-v01@openssh.com")
+        self.assertEqual(plain["status"], "migration_needed")
+        self.assertIn("Immediate mitigation", cert["note"])
+        self.assertEqual(priority(asset, [plain]), "high")
+        self.assertEqual(priority(asset, [cert]), "high")
+
     def test_mixed_endpoint_evidence_marks_coverage_partial(self):
         with tempfile.TemporaryDirectory() as tmp:
             scope = Path(tmp) / "scope.json"
@@ -202,6 +354,11 @@ Verify return code: 0 (ok)
         for cipher in ("AES128-CCM", "CAMELLIA128-SHA"):
             self.assertEqual(parse_tls(0, no_tmp_key.replace("TLS_AES_128_GCM_SHA256", cipher))["group"], "RSA")
         self.assertNotEqual(parse_tls(1, data)["outcome"], "negotiated")
+        findings = tls_findings(ASSET, "demo", parse_tls(0, data), "default")
+        certificate_notes = " ".join(
+            item["note"] for item in findings if item["method"] == "presented_certificate"
+        )
+        self.assertIn("December 31, 2027", certificate_notes)
 
     def test_ssh_reads_advertisement_without_authentication(self):
         options = [

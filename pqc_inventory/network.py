@@ -210,7 +210,9 @@ def tls_findings(asset, location, result, probe):
         if algorithm:
             status, note = assess_algorithm(asset["profile"], "network_transport", use, algorithm)
             if probe == "classical_tls13" and use == "key_establishment" and status == "migration_needed":
-                status, note = "review_required", "Classical-only TLS 1.3 negotiation succeeded when explicitly offered."
+                status, note = "review_required", (
+                    "Classical-only TLS 1.3 negotiation succeeded when explicitly offered. " + note
+                )
             report.append(finding(asset, "network_transport", use, "negotiated",
                                   location, algorithm, status=status, note=note, probe=probe))
         elif probe == "default":
@@ -219,9 +221,11 @@ def tls_findings(asset, location, result, probe):
     for cert in result["certificates"]:
         for field, role in (("key", "certificate_public_key"), ("signature", "issuer_signature")):
             algorithm = cert[field]
+            classified = cert["curve"] if field == "key" and cert["curve"] else algorithm
             use = "key_establishment" if field == "key" and algorithm.upper().startswith(("MLKEM", "ML-KEM")) else "signature"
+            status, note = assess_algorithm(asset["profile"], "pki", use, classified)
             report.append(finding(asset, "pki", use, "presented_certificate", location, algorithm,
-                                  probe=probe, chain_index=cert["index"], role=role,
+                                  status=status, note=note, probe=probe, chain_index=cert["index"], role=role,
                                   key_bits=cert["bits"] if field == "key" else None,
                                   curve=cert["curve"] if field == "key" else ""))
     if result["verification_code"] != 0 or not result["certificates"] or len(result["certificates"]) != result["certificates_sent"]:
@@ -357,7 +361,10 @@ def probe_ssh(asset, location, family, sockaddr, timeout):
         assessments = [(name, *assess_algorithm(asset["profile"], "network_transport", use, name)) for name in names]
         for name, status, note in assessments:
             if status == "migration_needed":
-                status, note = "review_required", "Server advertises a classical option. Confirm negotiation policy with representative clients."
+                status, note = "review_required", (
+                    "Server advertises a classical option. Confirm negotiation policy with representative clients. "
+                    + note
+                )
             findings.append(finding(asset, "network_transport", use, "advertised", location,
                                     name, status=status, note=note))
         if assessments and all(status == "migration_needed" for _, status, _ in assessments):

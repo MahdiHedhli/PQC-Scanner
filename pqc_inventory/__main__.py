@@ -19,7 +19,7 @@ from .policy import DOMAINS, finding, priority
 from .scope import PRODUCT_FIELDS, load_scope
 from .source import scan_source
 
-POLICY_VERSION = "2026-12-04"
+POLICY_VERSION = "2026-12-30"
 CSV_FIELDS = ("asset_id", "owner", *PRODUCT_FIELDS, "profile", "priority", "domain", "use", "method",
               "location", "algorithm", "status", "note", "details")
 
